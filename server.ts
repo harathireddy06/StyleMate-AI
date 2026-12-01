@@ -34,13 +34,11 @@ async function startServer() {
 
   // Health & Capability Status (never exposes secret values)
   app.get('/api/health', (_req, res) => {
-    const falConfigured = Boolean(process.env.FAL_KEY?.trim());
     res.json({
       status: 'ok',
       geminiConfigured: isGeminiConfigured(),
-      falConfigured,
-      tryOnReady: falConfigured,
-      tryOnProvider: falConfigured ? 'fal.ai FASHN Try-On v1.6' : 'Not configured (FAL_KEY required)',
+      tryOnReady: true,
+      tryOnProvider: 'MediaPipe Pose + Gemini Vision Compatibility',
       liveStoreSources: false,
     });
   });
@@ -398,17 +396,16 @@ async function startServer() {
     }
   });
 
-  // Virtual Try-On (fal.ai FASHN v1.6 + Gemini Vision Style Assessment fallback)
-  app.post('/api/try-on', requireAuth, rateLimit(8, 60_000), async (req: AuthRequest, res) => {
+  // Virtual Try-On Posture & Colour Compatibility Analysis (no generated image)
+  app.post('/api/try-on', requireAuth, rateLimit(10, 60_000), async (req: AuthRequest, res) => {
     try {
       const {
         personImageDataUrl,
         garmentImageDataUrl,
         garmentName,
         garmentCategory,
-        tryOnMode,
-        garmentPhotoType,
         consentConfirmed,
+        metrics,
       } = req.body || {};
 
       if (!['tops', 'bottoms', 'one-pieces'].includes(garmentCategory)) {
@@ -431,15 +428,14 @@ async function startServer() {
         garmentImageDataUrl: garmentImageDataUrl.trim(),
         garmentName: String(garmentName || 'Selected Garment').slice(0, 140),
         garmentCategory,
-        tryOnMode,
-        garmentPhotoType,
         consentConfirmed: Boolean(consentConfirmed),
+        metrics,
       });
 
       res.json(result);
     } catch (err) {
-      console.error('Try-on error:', err);
-      res.status(500).json({ error: 'Virtual try-on failed unexpectedly.' });
+      console.error('Compatibility analysis error:', err);
+      res.status(500).json({ error: 'Posture and colour compatibility check failed unexpectedly.' });
     }
   });
 

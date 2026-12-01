@@ -673,3 +673,136 @@ export async function analyzeVirtualTryOnPlacement(params: {
   }
 }
 
+export interface TryOnPostureColorInput {
+  personDetected: boolean;
+  framing: string;
+  stance: string;
+  shoulderTiltDeg: number;
+  torsoLeanDeg: number;
+  shoulderToHipRatio: number;
+  garmentDominantHex: string;
+  garmentColorName: string;
+  garmentTemperature: 'Warm' | 'Cool' | 'Neutral';
+  garmentBrightness: 'Light' | 'Medium' | 'Deep';
+  personLightingBrightness: string;
+  personToneTemperature: 'Warm' | 'Cool' | 'Neutral';
+}
+
+export interface TryOnSuitabilityReport {
+  overallScore: number;
+  colorScore: number;
+  postureFitScore: number;
+  verdict: string;
+  postureSummary: string;
+  colorAnalysis: string;
+  suitabilityExplanation: string;
+  pairingTips: string[];
+  isAiGenerated: boolean;
+}
+
+export async function analyzeTryOnSuitability(params: {
+  personMimeType: string;
+  personData: string;
+  garmentMimeType: string;
+  garmentData: string;
+  garmentName: string;
+  garmentCategory: 'tops' | 'bottoms' | 'one-pieces';
+  metrics?: TryOnPostureColorInput;
+}): Promise<TryOnSuitabilityReport | null> {
+  const ai = getGeminiClient();
+  if (!ai) return null;
+
+  const metricsContext = params.metrics
+    ? `Measured visual signals (MediaPipe Pose + Pixel Colour Sampling):
+- Pose detected: ${params.metrics.personDetected ? 'Yes' : 'Partial'}, Framing: ${params.metrics.framing}, Stance: ${params.metrics.stance}
+- Shoulder tilt: ${params.metrics.shoulderTiltDeg}°, Torso lean: ${params.metrics.torsoLeanDeg}°, Shoulder-to-hip ratio: ${params.metrics.shoulderToHipRatio}
+- Garment dominant colour: ${params.metrics.garmentColorName} (${params.metrics.garmentDominantHex}, ${params.metrics.garmentTemperature} temperature, ${params.metrics.garmentBrightness} brightness)
+- Person photo lighting/tone cue: ${params.metrics.personLightingBrightness} lighting, ${params.metrics.personToneTemperature} tone temperature`
+    : 'No client-side landmark telemetry provided.';
+
+  try {
+    const res = await generateWithFallback(ai, (model, useLowThinking) => ({
+      model,
+      contents: {
+        parts: [
+          { text: 'IMAGE 1 (User photograph):' },
+          { inlineData: { mimeType: params.personMimeType, data: params.personData } },
+          { text: `IMAGE 2 (Garment "${params.garmentName}", category: ${params.garmentCategory}):` },
+          { inlineData: { mimeType: params.garmentMimeType, data: params.garmentData } },
+          {
+            text: `You are StyleMate AI, a supportive, expert personal stylist. Do NOT generate or claim to generate a try-on photo.
+Evaluate how well the garment in IMAGE 2 suits the person in IMAGE 1 based specifically on:
+1) POSTURE & SILHOUETTE ALIGNMENT: Examine the user's posture, stance, shoulder slope, torso uprightness, and framing in IMAGE 1 alongside the garment's cut, neckline, shoulder seams, waist/hem drape, and structure in IMAGE 2. Use inclusive, body-positive language.
+2) COLOUR HARMONY: Compare the garment's visible colours, contrast, and undertone in IMAGE 2 against the user's visible skin undertone, hair contrast, and photo lighting in IMAGE 1.
+
+${metricsContext}
+
+Return an honest, accurate compatibility report as JSON:
+- overallScore: integer 0..100 reflecting overall colour + posture suitability.
+- colorScore: integer 0..100 reflecting colour/undertone harmony.
+- postureFitScore: integer 0..100 reflecting how well the garment silhouette suits the user's posture and frame.
+- verdict: short 2-4 word rating (e.g., "Excellent Suit · 90% Match", "Good Match · Subtle Contrast", "Moderate Match · Needs Layering").
+- postureSummary: 2 concise sentences describing what you observe about the user's posture/stance/shoulders and how this garment's silhouette drapes on it.
+- colorAnalysis: 2 concise sentences comparing the garment's colours/pattern with the user's visible tone and lighting.
+- suitabilityExplanation: 2-3 plain sentences clearly answering how well this outfit will suit the user overall.
+- pairingTips: 2-3 short, actionable styling tips (e.g., tuck/layering, complementary colour accent, footwear balance).`,
+          },
+        ],
+      },
+      config: {
+        ...(useLowThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            overallScore: { type: Type.INTEGER },
+            colorScore: { type: Type.INTEGER },
+            postureFitScore: { type: Type.INTEGER },
+            verdict: { type: Type.STRING },
+            postureSummary: { type: Type.STRING },
+            colorAnalysis: { type: Type.STRING },
+            suitabilityExplanation: { type: Type.STRING },
+            pairingTips: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: [
+            'overallScore',
+            'colorScore',
+            'postureFitScore',
+            'verdict',
+            'postureSummary',
+            'colorAnalysis',
+            'suitabilityExplanation',
+            'pairingTips',
+          ],
+        },
+      },
+    }));
+
+    const parsed = JSON.parse((res.text ?? '{}').trim());
+    const clampScore = (val: unknown, fallback: number) =>
+      typeof val === 'number' && Number.isFinite(val) ? Math.max(20, Math.min(99, Math.round(val))) : fallback;
+
+    const colorScore = clampScore(parsed.colorScore, 78);
+    const postureFitScore = clampScore(parsed.postureFitScore, 78);
+    const overallScore = clampScore(parsed.overallScore, Math.round((colorScore + postureFitScore) / 2));
+
+    return {
+      overallScore,
+      colorScore,
+      postureFitScore,
+      verdict: typeof parsed.verdict === 'string' && parsed.verdict.trim() ? parsed.verdict.trim() : 'Compatibility Complete',
+      postureSummary: typeof parsed.postureSummary === 'string' ? parsed.postureSummary.trim() : '',
+      colorAnalysis: typeof parsed.colorAnalysis === 'string' ? parsed.colorAnalysis.trim() : '',
+      suitabilityExplanation:
+        typeof parsed.suitabilityExplanation === 'string' ? parsed.suitabilityExplanation.trim() : '',
+      pairingTips: Array.isArray(parsed.pairingTips)
+        ? parsed.pairingTips.filter((t: unknown): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 3)
+        : [],
+      isAiGenerated: true,
+    };
+  } catch (err) {
+    console.warn('Gemini suitability analysis notice:', err instanceof Error ? err.message.slice(0, 140) : String(err));
+    return null;
+  }
+}
+

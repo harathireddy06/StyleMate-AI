@@ -1,51 +1,38 @@
 import React, { useEffect, useState } from 'react';
-import { AlertCircle, Bookmark, Check, CheckCircle2, Image as ImageIcon, RotateCcw, SlidersHorizontal, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Image as ImageIcon,
+  Palette,
+  PersonStanding,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/apiClient';
 import { validateAndProcessImageUpload, type ProcessedImageUpload } from '../lib/imageUtils';
-import {
-  composeVirtualTryOn,
-  DEFAULT_TRYON_ADJUSTMENTS,
-  type PlacementAnchor,
-  type TryOnAdjustments,
-} from '../lib/virtualTryOnCompositor';
+import { analyzePostureAndColor, type PostureColorMetrics } from '../lib/virtualTryOnCompositor';
 import type { CatalogProduct, GarmentCategory, WardrobeItem } from '../types/stylemate';
 
-interface TryOnStyleAssessment {
+interface TryOnSuitabilityReport {
+  overallScore: number;
+  colorScore: number;
+  postureFitScore: number;
   verdict: string;
-  colorHarmony: string;
-  fitAndProportion: string;
+  postureSummary: string;
+  colorAnalysis: string;
+  suitabilityExplanation: string;
   pairingTips: string[];
-  summary: string;
   isAiGenerated: boolean;
 }
 
-interface TryOnApiResult {
-  status: 'ready' | 'fallback' | 'error';
+interface CompatibilityApiResult {
+  status: 'ready' | 'error';
   provider: string;
-  aiImageUrl?: string;
-  isAiGeneratedImage: boolean;
-  falErrorCode?: 'MISSING_KEY' | 'INSUFFICIENT_BALANCE' | 'INVALID_IMAGE' | 'TIMEOUT' | 'UPSTREAM_ERROR';
-  resolvedGarmentDataUrl?: string;
-  placement?: PlacementAnchor | null;
-  stylingNote?: string;
-  styleAssessment?: TryOnStyleAssessment;
+  suitabilityReport?: TryOnSuitabilityReport;
+  metrics?: PostureColorMetrics;
   message: string;
-  isVisualApproximation: true;
-}
-
-interface GeneratedTryOnDisplay {
-  resultImageUrl?: string;
-  isAiGeneratedImage: boolean;
-  detectionSource?: string;
-  anchor?: PlacementAnchor;
-  maskCache?: { data: Float32Array; width: number; height: number };
-  garmentDataUrl: string;
-  placement?: PlacementAnchor | null;
-  stylingNote?: string;
-  styleAssessment?: TryOnStyleAssessment;
-  message: string;
-  isAssessmentOnlyFallback?: boolean;
 }
 
 type GarmentSource = 'upload' | 'wardrobe' | 'catalog';
@@ -57,7 +44,7 @@ function mapWardrobeCategory(cat: GarmentCategory): 'tops' | 'bottoms' | 'one-pi
 }
 
 export const VirtualTryOnPage: React.FC = () => {
-  const { wardrobe, tryOnResults, saveTryOnResult, deleteTryOnResult } = useAuth();
+  const { wardrobe } = useAuth();
   const [catalogProducts, setCatalogProducts] = useState<CatalogProduct[]>([]);
 
   const [personPhoto, setPersonPhoto] = useState<string | null>(null);
@@ -75,8 +62,6 @@ export const VirtualTryOnPage: React.FC = () => {
   );
   const [garmentName, setGarmentName] = useState('Oatmeal Double-Breasted Linen Blazer');
   const [garmentCategory, setGarmentCategory] = useState<'tops' | 'bottoms' | 'one-pieces'>('tops');
-  const [tryOnMode, setTryOnMode] = useState<'performance' | 'balanced' | 'quality'>('balanced');
-  const [garmentPhotoType, setGarmentPhotoType] = useState<'auto' | 'flat-lay' | 'model'>('flat-lay');
   const [consent, setConsent] = useState(false);
 
   const [isDraggingGarment, setIsDraggingGarment] = useState(false);
@@ -84,11 +69,8 @@ export const VirtualTryOnPage: React.FC = () => {
   const [compressingPerson, setCompressingPerson] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [progressNote, setProgressNote] = useState('');
-  const [result, setResult] = useState<GeneratedTryOnDisplay | null>(null);
-  const [adjustments, setAdjustments] = useState<TryOnAdjustments>(DEFAULT_TRYON_ADJUSTMENTS);
-  const [showAdjustments, setShowAdjustments] = useState(false);
+  const [report, setReport] = useState<CompatibilityApiResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [savedSuccess, setSavedSuccess] = useState(false);
 
   const TRY_ON_CATEGORIES: GarmentCategory[] = ['Top', 'Bottom', 'Dress / Ethnic', 'Outerwear'];
   const wardrobeWithPhotos = wardrobe.filter(
@@ -120,8 +102,7 @@ export const VirtualTryOnPage: React.FC = () => {
       });
       setPersonPhoto(processed.dataUrl);
       setPersonUploadMeta(processed);
-      setResult(null);
-      setSavedSuccess(false);
+      setReport(null);
     } catch (err: unknown) {
       setPersonUploadError(err instanceof Error ? err.message : 'Please upload a clear personal photograph.');
     } finally {
@@ -149,9 +130,7 @@ export const VirtualTryOnPage: React.FC = () => {
       setGarmentName(cleanName.slice(0, 140) || 'Uploaded Garment');
       setSelectedSource('upload');
       setGarmentSourceTab('upload');
-      setGarmentPhotoType('auto');
-      setResult(null);
-      setSavedSuccess(false);
+      setReport(null);
     } catch (err: unknown) {
       setGarmentUploadError(err instanceof Error ? err.message : 'Please upload a valid garment image.');
     } finally {
@@ -196,10 +175,8 @@ export const VirtualTryOnPage: React.FC = () => {
     setGarmentPhoto(p.imageUrl);
     setGarmentName(p.name);
     setGarmentCategory(mapWardrobeCategory(p.category));
-    setGarmentPhotoType('flat-lay');
     setSelectedSource('catalog');
-    setResult(null);
-    setSavedSuccess(false);
+    setReport(null);
   };
 
   const selectWardrobeItem = (item: WardrobeItem) => {
@@ -207,10 +184,8 @@ export const VirtualTryOnPage: React.FC = () => {
     setGarmentPhoto(item.imageUrl);
     setGarmentName(item.name);
     setGarmentCategory(mapWardrobeCategory(item.category));
-    setGarmentPhotoType('auto');
     setSelectedSource('wardrobe');
-    setResult(null);
-    setSavedSuccess(false);
+    setReport(null);
   };
 
   const clearCustomGarment = () => {
@@ -227,11 +202,10 @@ export const VirtualTryOnPage: React.FC = () => {
     }
   };
 
-  const handleSubmit = async () => {
+  const handleAnalyze = async () => {
     setError(null);
-    setSavedSuccess(false);
     if (!consent) {
-      setError('Please check the explicit consent box before submitting your photo.');
+      setError('Please confirm photo consent before analysing your photograph.');
       return;
     }
     if (!personPhoto) {
@@ -244,133 +218,46 @@ export const VirtualTryOnPage: React.FC = () => {
     }
 
     setProcessing(true);
-    setProgressNote('Generating virtual try-on via fal.ai FASHN...');
+    setProgressNote('Measuring posture alignment & colour palette...');
     try {
-      const res = await apiFetch<TryOnApiResult>('/api/try-on', {
+      let metrics: PostureColorMetrics | undefined;
+      try {
+        metrics = await analyzePostureAndColor({
+          personDataUrl: personPhoto,
+          garmentDataUrl: garmentPhoto,
+        });
+      } catch {
+        metrics = undefined;
+      }
+
+      setProgressNote('Evaluating outfit suitability with StyleMate Vision...');
+      const res = await apiFetch<CompatibilityApiResult>('/api/try-on', {
         method: 'POST',
         body: JSON.stringify({
           personImageDataUrl: personPhoto,
           garmentImageDataUrl: garmentPhoto,
           garmentName: garmentName.trim() || 'Selected Garment',
           garmentCategory,
-          tryOnMode,
-          garmentPhotoType,
           consentConfirmed: consent,
+          metrics,
         }),
       });
 
-      if (res.status === 'error') {
+      if (res.status !== 'ready' || !res.suitabilityReport) {
         setError(res.message || 'Please upload a clear photograph and try again.');
         return;
       }
 
-      if (res.status === 'ready' && res.aiImageUrl) {
-        setResult({
-          resultImageUrl: res.aiImageUrl,
-          isAiGeneratedImage: true,
-          detectionSource: res.provider || 'fal.ai FASHN Try-On v1.6',
-          garmentDataUrl: res.resolvedGarmentDataUrl || garmentPhoto,
-          placement: res.placement,
-          stylingNote: res.stylingNote,
-          styleAssessment: res.styleAssessment,
-          message: res.message,
-          isAssessmentOnlyFallback: false,
-        });
-        return;
-      }
-
-      // Honest fallback when fal.ai is unconfigured, out of balance, or unavailable:
-      // never display fake AI try-on images — show status message + Gemini Vision Style Assessment.
-      setResult({
-        isAiGeneratedImage: false,
-        garmentDataUrl: res.resolvedGarmentDataUrl || garmentPhoto,
-        placement: res.placement,
-        stylingNote: res.stylingNote,
-        styleAssessment: res.styleAssessment,
-        message: res.message || 'Virtual try-on is temporarily unavailable. Please try again later.',
-        isAssessmentOnlyFallback: true,
-      });
+      setReport(res);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Virtual try-on is temporarily unavailable. Please try again later.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not analyse posture and colour compatibility right now. Please try again.'
+      );
     } finally {
       setProcessing(false);
       setProgressNote('');
-    }
-  };
-
-  const handleRunContourPreview = async () => {
-    if (!result || !personPhoto) return;
-    setProcessing(true);
-    setProgressNote('Fitting local body-contour preview...');
-    try {
-      const freshAdj = { ...DEFAULT_TRYON_ADJUSTMENTS };
-      setAdjustments(freshAdj);
-      const composed = await composeVirtualTryOn({
-        personDataUrl: personPhoto,
-        garmentDataUrl: result.garmentDataUrl,
-        garmentCategory,
-        geminiPlacement: result.placement,
-        adjustments: freshAdj,
-      });
-      setResult((prev) =>
-        prev
-          ? {
-              ...prev,
-              resultImageUrl: composed.resultImageUrl,
-              isAiGeneratedImage: false,
-              detectionSource: `Local Contour Approximation · ${composed.detectionSource}`,
-              anchor: composed.anchor,
-              maskCache: composed.maskCache,
-              isAssessmentOnlyFallback: false,
-            }
-          : prev
-      );
-    } catch {
-      setError('Could not render local body-contour preview for this photograph.');
-    } finally {
-      setProcessing(false);
-      setProgressNote('');
-    }
-  };
-
-  const applyAdjustmentUpdate = async (next: TryOnAdjustments) => {
-    setAdjustments(next);
-    if (!result || !personPhoto || !result.anchor) return;
-    try {
-      const updated = await composeVirtualTryOn({
-        personDataUrl: personPhoto,
-        garmentDataUrl: result.garmentDataUrl,
-        garmentCategory,
-        cachedAnchor: result.anchor,
-        cachedMask: result.maskCache,
-        adjustments: next,
-      });
-      setResult((prev) =>
-        prev
-          ? {
-              ...prev,
-              resultImageUrl: updated.resultImageUrl,
-            }
-          : prev
-      );
-      setSavedSuccess(false);
-    } catch {
-      // Keep current rendered frame on transient adjustment error
-    }
-  };
-
-  const handleSaveResult = async () => {
-    if (!result?.resultImageUrl) return;
-    try {
-      await saveTryOnResult({
-        garmentName: (garmentName.trim() || 'Selected Garment').slice(0, 160),
-        garmentCategory,
-        resultImageUrl: result.resultImageUrl,
-        isVisualApproximation: true,
-      });
-      setSavedSuccess(true);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not save result.');
     }
   };
 
@@ -381,18 +268,21 @@ export const VirtualTryOnPage: React.FC = () => {
         ? 'My Wardrobe'
         : 'Sample Catalogue';
 
+  const suitability = report?.suitabilityReport;
+  const metrics = report?.metrics;
+
   return (
     <div className="space-y-8" onPaste={handleGarmentPaste}>
       <div className="space-y-1">
-        <p className="text-xs font-medium text-[#6E5A44]">Feature 02 · fal.ai FASHN Virtual Try-On</p>
-        <h1 className="font-editorial text-3xl font-semibold">Virtual Try-On Studio</h1>
+        <p className="text-xs font-medium text-[#6E5A44]">Feature 02 · Posture &amp; Colour Compatibility Analyser</p>
+        <h1 className="font-editorial text-3xl font-semibold">Posture &amp; Colour Suitability Studio</h1>
         <p className="text-sm text-[#5C5852]">
-          Upload your photograph and pick or upload a garment to generate a realistic try-on image with fal.ai FASHN (v1.6) plus Gemini Vision styling guidance.
+          Upload your photograph and pick or upload a garment to analyse posture alignment, silhouette fit, and colour harmony—telling you how well it will suit you without generating altered photos.
         </p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white border border-[#E5E0D8] rounded-xl p-6 space-y-6">
+        <div className="lg:col-span-6 bg-white border border-[#E5E0D8] rounded-xl p-6 space-y-6">
           {/* Step 1: User Photo */}
           <div className="space-y-2.5">
             <label className="block text-xs font-semibold text-[#141413]">1. Upload Your Photograph</label>
@@ -414,7 +304,7 @@ export const VirtualTryOnPage: React.FC = () => {
                     setPersonPhoto(null);
                     setPersonUploadMeta(null);
                     setPersonUploadError(null);
-                    setResult(null);
+                    setReport(null);
                   }}
                   className="text-xs text-[#991B1B] underline cursor-pointer"
                 >
@@ -423,7 +313,7 @@ export const VirtualTryOnPage: React.FC = () => {
               )}
             </div>
             <p className="text-[11px] text-[#5C5852]">
-              Accepted: JPEG, PNG, or WebP · min 160×160 px · max 12MB (front-facing upper or full body works best).
+              Accepted: JPEG, PNG, or WebP · min 160×160 px · max 12MB (well-lit standing or upper-body photo works best).
             </p>
             {personUploadError && (
               <div className="flex items-start gap-2 p-2.5 rounded-lg bg-[#FDF2F2] border border-[#F5C2C2] text-xs text-[#991B1B]">
@@ -433,7 +323,7 @@ export const VirtualTryOnPage: React.FC = () => {
             )}
             {personPhoto && (
               <div className="mt-2 flex items-end gap-3">
-                <div className="w-36 h-44 rounded-lg overflow-hidden border border-[#E5E0D8] bg-[#FAF9F6]">
+                <div className="w-32 h-40 rounded-lg overflow-hidden border border-[#E5E0D8] bg-[#FAF9F6]">
                   <img src={personPhoto} alt="Uploaded user" className="w-full h-full object-cover" />
                 </div>
                 {personUploadMeta && (
@@ -452,7 +342,7 @@ export const VirtualTryOnPage: React.FC = () => {
           <div className="space-y-4 pt-4 border-t border-[#E5E0D8]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="block text-xs font-semibold text-[#141413]">
-                2. Upload or Select Garment Image
+                2. Upload or Select Garment
               </label>
               <div className="flex items-center border border-[#D9D3C9] rounded-lg overflow-hidden bg-[#FAF9F6] text-xs">
                 <button
@@ -511,9 +401,9 @@ export const VirtualTryOnPage: React.FC = () => {
                       onClick={() => {
                         setGarmentPhoto(customGarmentPhoto);
                         setSelectedSource('upload');
-                        setResult(null);
+                        setReport(null);
                       }}
-                      className={`w-28 h-32 shrink-0 rounded-lg overflow-hidden border bg-white cursor-pointer ${
+                      className={`w-24 h-28 shrink-0 rounded-lg overflow-hidden border bg-white cursor-pointer ${
                         selectedSource === 'upload' ? 'border-[#141413] ring-1 ring-[#141413]' : 'border-[#E5E0D8]'
                       }`}
                     >
@@ -555,7 +445,7 @@ export const VirtualTryOnPage: React.FC = () => {
                             onClick={() => {
                               setGarmentPhoto(customGarmentPhoto);
                               setSelectedSource('upload');
-                              setResult(null);
+                              setReport(null);
                             }}
                             className="px-3 py-1.5 bg-[#141413] text-[#FAF9F6] text-xs font-medium rounded-lg cursor-pointer"
                           >
@@ -585,7 +475,7 @@ export const VirtualTryOnPage: React.FC = () => {
                         Drop a clothing photo or screenshot here, or paste with Ctrl+V
                       </p>
                       <p className="text-[11px] text-[#5C5852]">
-                        Supports JPEG, PNG (transparent supported), or WebP · min 120×120 px · max 12MB
+                        Supports JPEG, PNG, or WebP · min 120×120 px · max 12MB
                       </p>
                     </div>
                     <label className="inline-flex items-center gap-2 px-4 py-2 bg-[#141413] text-[#FAF9F6] rounded-lg text-xs font-medium cursor-pointer hover:bg-[#2C2A28]">
@@ -616,7 +506,7 @@ export const VirtualTryOnPage: React.FC = () => {
                     None of your saved wardrobe items currently have a garment photograph attached. Upload photos when adding items in Digital Wardrobe, or use the Upload Garment tab above.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-h-64 overflow-y-auto pr-1">
                     {wardrobeWithPhotos.map((item) => (
                       <button
                         type="button"
@@ -641,7 +531,7 @@ export const VirtualTryOnPage: React.FC = () => {
             )}
 
             {garmentSourceTab === 'catalog' && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-h-64 overflow-y-auto pr-1">
                 {catalogProducts.map((p) => (
                   <button
                     type="button"
@@ -663,14 +553,14 @@ export const VirtualTryOnPage: React.FC = () => {
             )}
           </div>
 
-          {/* Active Try-On Pair Confirmation */}
+          {/* Active Pair + Category */}
           <div className="p-3.5 rounded-xl bg-[#FAF9F6] border border-[#E5E0D8] space-y-2.5">
             <div className="text-[11px] font-semibold text-[#6E5A44]">
-              Active Try-On Inputs · {sourceLabel}
+              Active Analysis Pair · {sourceLabel}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="flex items-center gap-3 p-2 rounded-lg bg-white border border-[#E5E0D8]">
-                <div className="w-12 h-14 shrink-0 rounded bg-[#F3F1ED] overflow-hidden flex items-center justify-center">
+                <div className="w-11 h-14 shrink-0 rounded bg-[#F3F1ED] overflow-hidden flex items-center justify-center">
                   {personPhoto ? (
                     <img src={personPhoto} alt="Your photo" className="w-full h-full object-cover" />
                   ) : (
@@ -680,13 +570,13 @@ export const VirtualTryOnPage: React.FC = () => {
                 <div className="min-w-0">
                   <div className="text-xs font-medium text-[#141413]">Your Photo</div>
                   <div className="text-[11px] text-[#5C5852] truncate">
-                    {personPhoto ? 'Ready for pairing' : 'Upload in Step 1'}
+                    {personPhoto ? 'Ready for posture & tone check' : 'Upload in Step 1'}
                   </div>
                 </div>
               </div>
 
               <div className="flex items-center gap-3 p-2 rounded-lg bg-white border border-[#E5E0D8]">
-                <div className="w-12 h-14 shrink-0 rounded bg-[#F3F1ED] overflow-hidden flex items-center justify-center">
+                <div className="w-11 h-14 shrink-0 rounded bg-[#F3F1ED] overflow-hidden flex items-center justify-center">
                   {garmentPhoto ? (
                     <img
                       src={garmentPhoto}
@@ -709,10 +599,9 @@ export const VirtualTryOnPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Step 3: Category, Render Options & Consent */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#E5E0D8]">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#E5E0D8]">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#3D3A36]">Garment Category (Model Input)</label>
+              <label className="block text-xs font-medium text-[#3D3A36]">Garment Category</label>
               <select
                 value={garmentCategory}
                 onChange={(e) => setGarmentCategory(e.target.value as 'tops' | 'bottoms' | 'one-pieces')}
@@ -724,7 +613,7 @@ export const VirtualTryOnPage: React.FC = () => {
               </select>
             </div>
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#3D3A36]">Selected Garment Name</label>
+              <label className="block text-xs font-medium text-[#3D3A36]">Garment Name</label>
               <input
                 type="text"
                 value={garmentName}
@@ -732,30 +621,6 @@ export const VirtualTryOnPage: React.FC = () => {
                 maxLength={140}
                 className="w-full px-3 py-2 text-sm bg-[#FAF9F6] border border-[#D9D3C9] rounded-lg"
               />
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#3D3A36]">Generation Speed / Fidelity</label>
-              <select
-                value={tryOnMode}
-                onChange={(e) => setTryOnMode(e.target.value as 'performance' | 'balanced' | 'quality')}
-                className="w-full px-3 py-2 text-sm bg-[#FAF9F6] border border-[#D9D3C9] rounded-lg"
-              >
-                <option value="performance">Fast Preview (Lowest Latency)</option>
-                <option value="balanced">Balanced (Recommended)</option>
-                <option value="quality">High Detail (Longer Render)</option>
-              </select>
-            </div>
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#3D3A36]">Garment Image Type</label>
-              <select
-                value={garmentPhotoType}
-                onChange={(e) => setGarmentPhotoType(e.target.value as 'auto' | 'flat-lay' | 'model')}
-                className="w-full px-3 py-2 text-sm bg-[#FAF9F6] border border-[#D9D3C9] rounded-lg"
-              >
-                <option value="auto">Auto-Detect</option>
-                <option value="flat-lay">Product Flat-Lay / Ghost Mannequin</option>
-                <option value="model">Worn on Model Photo</option>
-              </select>
             </div>
           </div>
 
@@ -767,7 +632,7 @@ export const VirtualTryOnPage: React.FC = () => {
               className="mt-0.5"
             />
             <span className="text-xs text-[#3D3A36] leading-relaxed">
-              I explicitly consent to submitting my photo for virtual try-on generation. Uploaded photos are not saved permanently unless I choose &ldquo;Save Result&rdquo;.
+              I explicitly consent to submitting my photograph for posture alignment and colour compatibility analysis. No altered or generated photo of me will be created or stored permanently.
             </span>
           </label>
 
@@ -781,251 +646,171 @@ export const VirtualTryOnPage: React.FC = () => {
           <button
             type="button"
             disabled={processing || compressingGarment || compressingPerson}
-            onClick={handleSubmit}
+            onClick={handleAnalyze}
             className="w-full py-2.5 px-5 bg-[#141413] text-[#FAF9F6] text-xs font-medium rounded-lg hover:bg-[#2C2A28] disabled:opacity-60 cursor-pointer"
           >
-            {processing ? progressNote || 'Processing...' : 'Generate Virtual Try-On Preview'}
+            {processing ? progressNote || 'Analysing Compatibility...' : 'Analyse Posture & Colour Compatibility'}
           </button>
         </div>
 
-        {/* Preview Result Panel */}
-        <div className="lg:col-span-5 bg-white border border-[#E5E0D8] rounded-xl p-6 space-y-4">
-          <h2 className="text-base font-semibold text-[#141413]">Try-On Output</h2>
+        {/* Compatibility Report Panel */}
+        <div className="lg:col-span-6 bg-white border border-[#E5E0D8] rounded-xl p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-[#141413]">Posture &amp; Colour Suitability Report</h2>
+            <span className="text-[11px] font-medium px-2.5 py-0.5 rounded bg-[#FAF9F6] border border-[#D9D3C9] text-[#5C5852]">
+              Compatibility Analysis · No Image Generated
+            </span>
+          </div>
 
-          {!result && !processing && (
-            <div className="h-72 rounded-lg bg-[#FAF9F6] border border-[#E5E0D8] flex flex-col items-center justify-center p-6 text-center text-xs text-[#5C5852] space-y-2">
-              <p>
-                Upload your photograph, upload or choose a garment, confirm consent, and generate your visual try-on preview.
+          {!suitability && !processing && (
+            <div className="h-80 rounded-xl bg-[#FAF9F6] border border-[#E5E0D8] flex flex-col items-center justify-center p-8 text-center space-y-3">
+              <div className="flex items-center gap-3 text-[#6E5A44]">
+                <PersonStanding className="w-5 h-5" />
+                <Palette className="w-5 h-5" />
+              </div>
+              <p className="text-xs text-[#5C5852] max-w-sm leading-relaxed">
+                Upload your photo, choose or upload a garment, confirm consent, and run the analyser to get a detailed posture alignment score, colour harmony breakdown, and styling verdict.
               </p>
             </div>
           )}
 
           {processing && (
-            <div className="h-72 rounded-lg bg-[#FAF9F6] border border-[#E5E0D8] flex flex-col items-center justify-center p-6 text-center space-y-2">
+            <div className="h-80 rounded-xl bg-[#FAF9F6] border border-[#E5E0D8] flex flex-col items-center justify-center p-8 text-center space-y-2.5">
               <div className="w-6 h-6 border-2 border-[#141413] border-t-transparent rounded-full animate-spin" />
               <div className="text-xs text-[#3D3A36]">{progressNote}</div>
             </div>
           )}
 
-          {result && (
-            <div className="space-y-4">
-              {result.resultImageUrl && !result.isAssessmentOnlyFallback ? (
-                <>
-                  <div className="rounded-lg overflow-hidden border border-[#E5E0D8] bg-[#F3F1ED]">
-                    <img
-                      src={result.resultImageUrl}
-                      alt={`Virtual try-on result for ${garmentName}`}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-auto object-cover"
-                    />
+          {suitability && (
+            <div className="space-y-5">
+              {/* Overall Suitability Banner */}
+              <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E0D8] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-[11px] font-medium text-[#6E5A44]">Overall Suitability Verdict</div>
+                    <div className="text-lg font-editorial font-semibold text-[#141413]">{suitability.verdict}</div>
+                  </div>
+                  <div className="px-3.5 py-2 rounded-lg bg-[#141413] text-[#FAF9F6] text-right">
+                    <div className="text-[10px] uppercase tracking-wider opacity-80">Suitability</div>
+                    <div className="text-xl font-semibold leading-tight">{suitability.overallScore}%</div>
+                  </div>
+                </div>
+
+                <p className="text-xs text-[#3D3A36] leading-relaxed">{suitability.suitabilityExplanation}</p>
+
+                {/* Dual Sub-scores */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="p-3 rounded-lg bg-white border border-[#E5E0D8] space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#141413]">
+                        <PersonStanding className="w-3.5 h-3.5 text-[#6E5A44]" />
+                        Posture &amp; Fit
+                      </span>
+                      <span className="font-semibold text-[#141413]">{suitability.postureFitScore}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-[#ECE7DF] overflow-hidden">
+                      <div
+                        className="h-full bg-[#141413] rounded-full transition-all"
+                        style={{ width: `${suitability.postureFitScore}%` }}
+                      />
+                    </div>
                   </div>
 
-                  {result.detectionSource && (
-                    <div className="text-[11px] font-medium text-[#6E5A44]">
-                      {result.isAiGeneratedImage ? result.detectionSource : `Visual Approximation · ${result.detectionSource}`}
+                  <div className="p-3 rounded-lg bg-white border border-[#E5E0D8] space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#141413]">
+                        <Palette className="w-3.5 h-3.5 text-[#6E5A44]" />
+                        Colour Harmony
+                      </span>
+                      <span className="font-semibold text-[#141413]">{suitability.colorScore}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-[#ECE7DF] overflow-hidden">
+                      <div
+                        className="h-full bg-[#6E5A44] rounded-full transition-all"
+                        style={{ width: `${suitability.colorScore}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Posture & Drape Section */}
+              <div className="p-4 rounded-xl bg-white border border-[#E5E0D8] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
+                    <PersonStanding className="w-4 h-4 text-[#6E5A44]" />
+                    <span>Posture &amp; Silhouette Alignment</span>
+                  </div>
+                  {metrics && (
+                    <div className="flex flex-wrap gap-1.5 text-[10px] text-[#5C5852]">
+                      <span className="px-2 py-0.5 rounded bg-[#FAF9F6] border border-[#E5E0D8]">
+                        {metrics.framing}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[#FAF9F6] border border-[#E5E0D8]">
+                        {metrics.stance}
+                      </span>
+                      {metrics.personDetected && (
+                        <span className="px-2 py-0.5 rounded bg-[#FAF9F6] border border-[#E5E0D8]">
+                          Tilt {metrics.shoulderTiltDeg}°
+                        </span>
+                      )}
                     </div>
                   )}
-
-                  <p className="text-xs text-[#5C5852] leading-relaxed">{result.message}</p>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      disabled={savedSuccess}
-                      onClick={handleSaveResult}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#141413] text-[#FAF9F6] text-xs font-medium rounded-lg cursor-pointer disabled:opacity-60"
-                    >
-                      {savedSuccess ? <Check className="w-3.5 h-3.5" /> : <Bookmark className="w-3.5 h-3.5" />}
-                      <span>{savedSuccess ? 'Saved' : 'Save Result'}</span>
-                    </button>
-                    {!result.isAiGeneratedImage && result.anchor && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAdjustments((prev) => !prev)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#D9D3C9] text-xs font-medium rounded-lg cursor-pointer hover:border-[#141413]"
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5" />
-                        <span>{showAdjustments ? 'Hide Fit Adjust' : 'Fine-Tune Fit'}</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => setResult(null)}
-                      className="px-3.5 py-2 border border-[#D9D3C9] text-xs font-medium rounded-lg cursor-pointer"
-                    >
-                      Discard
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <div className="p-3.5 rounded-lg bg-[#FEF9EE] border border-[#EAD49A] text-xs text-[#7A5912] space-y-2.5">
-                  <div>
-                    <span className="font-semibold">AI Image Unavailable: </span>
-                    {result.message}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleRunContourPreview()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-[#D9C48A] text-[#5B410B] font-medium rounded-md hover:bg-[#FAF6EA] cursor-pointer"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>Preview Local Body-Contour Fit (Not AI-Generated)</span>
-                  </button>
                 </div>
-              )}
+                <p className="text-xs text-[#3D3A36] leading-relaxed">{suitability.postureSummary}</p>
+              </div>
 
-              {result.styleAssessment && (
-                <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E0D8] space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
-                      <Sparkles className="w-3.5 h-3.5 text-[#6E5A44]" />
-                      <span>
-                        {result.styleAssessment.isAiGenerated
-                          ? 'Gemini Vision Style Assessment (Not a Generated AI Photo)'
-                          : 'Style Assessment (Not a Generated AI Photo)'}
+              {/* Colour Harmony Section */}
+              <div className="p-4 rounded-xl bg-white border border-[#E5E0D8] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
+                    <Palette className="w-4 h-4 text-[#6E5A44]" />
+                    <span>Colour &amp; Undertone Compatibility</span>
+                  </div>
+                  {metrics && (
+                    <div className="flex items-center gap-2 text-[10px] text-[#5C5852]">
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#FAF9F6] border border-[#E5E0D8]">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-black/15"
+                          style={{ backgroundColor: metrics.garmentDominantHex }}
+                        />
+                        {metrics.garmentColorName} ({metrics.garmentTemperature})
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-[#FAF9F6] border border-[#E5E0D8]">
+                        Photo tone: {metrics.personToneTemperature}
                       </span>
                     </div>
-                    <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-white border border-[#D9D3C9] text-[#6E5A44]">
-                      {result.styleAssessment.verdict}
-                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#3D3A36] leading-relaxed">{suitability.colorAnalysis}</p>
+              </div>
+
+              {/* Pairing & Styling Tips */}
+              {suitability.pairingTips.length > 0 && (
+                <div className="p-4 rounded-xl bg-[#FAF9F6] border border-[#E5E0D8] space-y-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#141413]">
+                    <Sparkles className="w-3.5 h-3.5 text-[#6E5A44]" />
+                    <span>Styling Tips for Your Posture &amp; Palette</span>
                   </div>
-                  {result.styleAssessment.colorHarmony && (
-                    <p className="text-xs text-[#3D3A36] leading-relaxed">
-                      <span className="font-semibold text-[#141413]">Colour Harmony: </span>
-                      {result.styleAssessment.colorHarmony}
-                    </p>
-                  )}
-                  {result.styleAssessment.fitAndProportion && (
-                    <p className="text-xs text-[#3D3A36] leading-relaxed">
-                      <span className="font-semibold text-[#141413]">Silhouette &amp; Fit: </span>
-                      {result.styleAssessment.fitAndProportion}
-                    </p>
-                  )}
-                  {result.styleAssessment.pairingTips.length > 0 && (
-                    <div className="space-y-1">
-                      <div className="text-[11px] font-semibold text-[#141413]">Pairing Tips</div>
-                      <ul className="list-disc pl-4 space-y-0.5 text-xs text-[#3D3A36]">
-                        {result.styleAssessment.pairingTips.map((tip) => (
-                          <li key={tip}>{tip}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                  <ul className="list-disc pl-4 space-y-1 text-xs text-[#3D3A36]">
+                    {suitability.pairingTips.map((tip) => (
+                      <li key={tip}>{tip}</li>
+                    ))}
+                  </ul>
                 </div>
               )}
 
-              {showAdjustments && (
-                <div className="p-3.5 rounded-lg bg-[#FAF9F6] border border-[#E5E0D8] space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-[#141413]">Live Position &amp; Drape Adjustments</span>
-                    <button
-                      type="button"
-                      onClick={() => void applyAdjustmentUpdate({ ...DEFAULT_TRYON_ADJUSTMENTS })}
-                      className="inline-flex items-center gap-1 text-[11px] text-[#6E5A44] hover:text-[#141413] cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>Reset</span>
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-[#5C5852]">Vertical ({adjustments.offsetY})</span>
-                      <input
-                        type="range"
-                        min={-150}
-                        max={150}
-                        value={adjustments.offsetY}
-                        onChange={(e) => void applyAdjustmentUpdate({ ...adjustments, offsetY: Number(e.target.value) })}
-                        className="w-full"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-[#5C5852]">Horizontal ({adjustments.offsetX})</span>
-                      <input
-                        type="range"
-                        min={-150}
-                        max={150}
-                        value={adjustments.offsetX}
-                        onChange={(e) => void applyAdjustmentUpdate({ ...adjustments, offsetX: Number(e.target.value) })}
-                        className="w-full"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-[#5C5852]">Width ({Math.round(adjustments.scaleW * 100)}%)</span>
-                      <input
-                        type="range"
-                        min={60}
-                        max={150}
-                        value={Math.round(adjustments.scaleW * 100)}
-                        onChange={(e) => void applyAdjustmentUpdate({ ...adjustments, scaleW: Number(e.target.value) / 100 })}
-                        className="w-full"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-[#5C5852]">Length ({Math.round(adjustments.scaleH * 100)}%)</span>
-                      <input
-                        type="range"
-                        min={60}
-                        max={150}
-                        value={Math.round(adjustments.scaleH * 100)}
-                        onChange={(e) => void applyAdjustmentUpdate({ ...adjustments, scaleH: Number(e.target.value) / 100 })}
-                        className="w-full"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-[#5C5852]">Tilt ({adjustments.rotationDeg}°)</span>
-                      <input
-                        type="range"
-                        min={-25}
-                        max={25}
-                        value={adjustments.rotationDeg}
-                        onChange={(e) => void applyAdjustmentUpdate({ ...adjustments, rotationDeg: Number(e.target.value) })}
-                        className="w-full"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="text-[11px] text-[#5C5852]">Opacity ({Math.round(adjustments.opacity * 100)}%)</span>
-                      <input
-                        type="range"
-                        min={70}
-                        max={100}
-                        value={Math.round(adjustments.opacity * 100)}
-                        onChange={(e) => void applyAdjustmentUpdate({ ...adjustments, opacity: Number(e.target.value) / 100 })}
-                        className="w-full"
-                      />
-                    </label>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Saved Try-On Previews */}
-          {tryOnResults.length > 0 && (
-            <div className="pt-4 border-t border-[#E5E0D8] space-y-3">
-              <div className="text-xs font-semibold text-[#141413]">Saved Previews ({tryOnResults.length})</div>
-              <div className="grid grid-cols-2 gap-3">
-                {tryOnResults.map((tr) => (
-                  <div key={tr.id} className="border border-[#E5E0D8] rounded-lg overflow-hidden bg-[#FAF9F6]">
-                    <img
-                      src={tr.resultImageUrl}
-                      alt={tr.garmentName}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-28 object-cover"
-                    />
-                    <div className="p-2 flex items-center justify-between gap-1">
-                      <span className="text-[11px] truncate">{tr.garmentName}</span>
-                      <button
-                        type="button"
-                        onClick={() => deleteTryOnResult(tr.id)}
-                        className="text-[#6B665E] hover:text-[#991B1B] cursor-pointer"
-                        aria-label="Delete try-on preview"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[11px] text-[#5C5852]">
+                  {report.provider}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setReport(null)}
+                  className="px-3.5 py-1.5 border border-[#D9D3C9] text-xs font-medium rounded-lg cursor-pointer hover:border-[#141413]"
+                >
+                  Clear Report
+                </button>
               </div>
             </div>
           )}
