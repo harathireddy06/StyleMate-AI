@@ -1,0 +1,348 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Security Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidStringList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    // User Profile Validation
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'onboardingCompleted', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'onboardingCompleted', 'genderPreference',
+          'preferredStyles', 'preferredColors', 'clothingCategories', 'clothingSizes',
+          'measurements', 'budgetMin', 'budgetMax', 'currency', 'preferredBrands',
+          'preferredFits', 'comfortPreferences', 'dislikedStyles', 'shoppingPreferences',
+          'colorProfile', 'photoAnalysis', 'photoConsent', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 320
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.onboardingCompleted is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('genderPreference' in data) || (data.genderPreference is string && data.genderPreference.size() <= 60))
+        && (!('preferredStyles' in data) || isValidStringList(data.preferredStyles, 15))
+        && (!('preferredColors' in data) || isValidStringList(data.preferredColors, 15))
+        && (!('clothingCategories' in data) || isValidStringList(data.clothingCategories, 15))
+        && (!('clothingSizes' in data) || data.clothingSizes is map)
+        && (!('measurements' in data) || data.measurements is map)
+        && (!('budgetMin' in data) || (data.budgetMin is number && data.budgetMin >= 0 && data.budgetMin <= 10000000))
+        && (!('budgetMax' in data) || (data.budgetMax is number && data.budgetMax >= 0 && data.budgetMax <= 10000000))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 10))
+        && (!('preferredBrands' in data) || isValidStringList(data.preferredBrands, 20))
+        && (!('preferredFits' in data) || isValidStringList(data.preferredFits, 10))
+        && (!('comfortPreferences' in data) || isValidStringList(data.comfortPreferences, 10))
+        && (!('dislikedStyles' in data) || isValidStringList(data.dislikedStyles, 15))
+        && (!('shoppingPreferences' in data) || isValidStringList(data.shoppingPreferences, 10))
+        && (!('colorProfile' in data) || data.colorProfile is map)
+        && (!('photoAnalysis' in data) || data.photoAnalysis is map)
+        && (!('photoConsent' in data) || data.photoConsent is bool);
+    }
+
+    // Wardrobe Item Validation
+    function isValidWardrobeItem(data, userId, itemId) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'category', 'colors', 'style', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'name', 'category', 'clothingType', 'colors', 'style',
+          'brand', 'size', 'purchasePrice', 'purchaseSource', 'imageUrl', 'notes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == itemId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && data.category in ['Top', 'Bottom', 'Dress / Ethnic', 'Outerwear', 'Footwear', 'Accessory']
+        && isValidStringList(data.colors, 5)
+        && data.style is string && data.style.size() >= 1 && data.style.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('clothingType' in data) || (data.clothingType is string && data.clothingType.size() <= 80))
+        && (!('brand' in data) || (data.brand is string && data.brand.size() <= 80))
+        && (!('size' in data) || (data.size is string && data.size.size() <= 40))
+        && (!('purchasePrice' in data) || (data.purchasePrice is number && data.purchasePrice >= 0 && data.purchasePrice <= 10000000))
+        && (!('purchaseSource' in data) || (data.purchaseSource is string && data.purchaseSource.size() <= 100))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 350000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500));
+    }
+
+    // Saved Outfit Validation
+    function isValidSavedOutfit(data, userId, outfitId) {
+      return data.keys().hasAll(['id', 'userId', 'title', 'occasion', 'items', 'totalCost', 'compatibilityScore', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'title', 'occasion', 'style', 'sourceFeature',
+          'items', 'totalCost', 'compatibilityScore', 'explanation', 'rating',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == outfitId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.occasion is string && data.occasion.size() >= 1 && data.occasion.size() <= 80
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 10 && data.items[0] is map
+        && data.totalCost is number && data.totalCost >= 0 && data.totalCost <= 10000000
+        && data.compatibilityScore is number && data.compatibilityScore >= 0 && data.compatibilityScore <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('style' in data) || (data.style is string && data.style.size() <= 80))
+        && (!('sourceFeature' in data) || (data.sourceFeature is string && data.sourceFeature.size() <= 80))
+        && (!('explanation' in data) || (data.explanation is string && data.explanation.size() <= 2000))
+        && (!('rating' in data) || data.rating in ['like', 'dislike', 'neutral']);
+    }
+
+    // Saved Product Validation
+    function isValidSavedProduct(data, userId, docId) {
+      return data.keys().hasAll(['id', 'userId', 'productId', 'name', 'storeName', 'price', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'userId', 'productId', 'name', 'brand', 'storeName',
+          'price', 'currency', 'productUrl', 'imageUrl', 'category', 'isDemoData', 'createdAt'
+        ])
+        && data.id == docId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 180
+        && data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 100
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && data.createdAt is timestamp
+        && (!('brand' in data) || (data.brand is string && data.brand.size() <= 100))
+        && (!('currency' in data) || (data.currency is string && data.currency.size() <= 10))
+        && (!('productUrl' in data) || (data.productUrl is string && data.productUrl.size() <= 500))
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 350000))
+        && (!('category' in data) || (data.category is string && data.category.size() <= 80))
+        && (!('isDemoData' in data) || data.isDemoData is bool);
+    }
+
+    // Chat Message Validation
+    function isValidChatMessage(data, userId, messageId) {
+      return data.keys().hasAll(['id', 'userId', 'role', 'content', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'role', 'content', 'suggestedProducts', 'isDemoMode', 'createdAt'])
+        && data.id == messageId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.role in ['user', 'assistant']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 8000
+        && data.createdAt is timestamp
+        && (!('suggestedProducts' in data) || (data.suggestedProducts is list && data.suggestedProducts.size() <= 6))
+        && (!('isDemoMode' in data) || data.isDemoMode is bool);
+    }
+
+    // Try-On Result Validation
+    function isValidTryOnResult(data, userId, resultId) {
+      return data.keys().hasAll(['id', 'userId', 'garmentName', 'garmentCategory', 'resultImageUrl', 'isVisualApproximation', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'garmentName', 'garmentCategory', 'resultImageUrl', 'isVisualApproximation', 'createdAt'])
+        && data.id == resultId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.garmentName is string && data.garmentName.size() >= 1 && data.garmentName.size() <= 160
+        && data.garmentCategory is string && data.garmentCategory.size() >= 1 && data.garmentCategory.size() <= 60
+        && data.resultImageUrl is string && data.resultImageUrl.size() >= 1 && data.resultImageUrl.size() <= 350000
+        && data.isVisualApproximation == true
+        && data.createdAt is timestamp;
+    }
+
+    // Review Summary Validation
+    function isValidReviewSummary(data, userId, summaryId) {
+      return data.keys().hasAll(['id', 'userId', 'productName', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'productName', 'summary', 'pros', 'cons', 'sizingWarning', 'sentiment', 'createdAt'])
+        && data.id == summaryId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 180
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2000
+        && data.createdAt is timestamp
+        && (!('pros' in data) || isValidStringList(data.pros, 10))
+        && (!('cons' in data) || isValidStringList(data.cons, 10))
+        && (!('sizingWarning' in data) || (data.sizingWarning is string && data.sizingWarning.size() <= 500))
+        && (!('sentiment' in data) || (data.sentiment is string && data.sentiment.size() <= 60));
+    }
+
+    // Feedback Entry Validation
+    function isValidFeedbackEntry(data, userId, feedbackId) {
+      return data.keys().hasAll(['id', 'userId', 'targetType', 'targetId', 'sentiment', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'targetType', 'targetId', 'sentiment', 'notes', 'createdAt'])
+        && data.id == feedbackId
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 60
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.sentiment in ['like', 'dislike']
+        && data.createdAt is timestamp
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400));
+    }
+
+    // User Profile Collection Rules (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'displayName', 'onboardingCompleted', 'genderPreference',
+            'preferredStyles', 'preferredColors', 'clothingCategories', 'clothingSizes',
+            'measurements', 'budgetMin', 'budgetMax', 'currency', 'preferredBrands',
+            'preferredFits', 'comfortPreferences', 'dislikedStyles', 'shoppingPreferences',
+            'colorProfile', 'photoAnalysis', 'photoConsent', 'updatedAt'
+          ])
+        );
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Digital Wardrobe Subcollection
+      match /wardrobe/{itemId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWardrobeItem(incoming(), userId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(itemId)
+          && isValidWardrobeItem(incoming(), userId, itemId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'category', 'clothingType', 'colors', 'style', 'brand',
+            'size', 'purchasePrice', 'purchaseSource', 'imageUrl', 'notes', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(itemId);
+      }
+
+      // Saved Outfits Subcollection
+      match /savedOutfits/{outfitId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(outfitId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(outfitId)
+          && isValidSavedOutfit(incoming(), userId, outfitId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(outfitId)
+          && isValidSavedOutfit(incoming(), userId, outfitId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'items', 'totalCost', 'compatibilityScore', 'explanation', 'rating', 'updatedAt'])
+          );
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(outfitId);
+      }
+
+      // Saved Products Subcollection
+      match /savedProducts/{productId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(productId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(productId)
+          && isValidSavedProduct(incoming(), userId, productId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(productId);
+      }
+
+      // Chat Messages Subcollection
+      match /chatMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(messageId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isValidChatMessage(incoming(), userId, messageId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(messageId);
+      }
+
+      // Try-On Results Subcollection
+      match /tryOnResults/{resultId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(resultId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(resultId)
+          && isValidTryOnResult(incoming(), userId, resultId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(resultId);
+      }
+
+      // Review Summaries Subcollection
+      match /reviewSummaries/{summaryId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(summaryId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(summaryId)
+          && isValidReviewSummary(incoming(), userId, summaryId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(summaryId);
+      }
+
+      // Feedback Subcollection
+      match /feedback/{feedbackId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(feedbackId);
+        allow list: if isOwner(userId) && isValidId(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(feedbackId)
+          && isValidFeedbackEntry(incoming(), userId, feedbackId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(feedbackId);
+      }
+    }
+  }
+}

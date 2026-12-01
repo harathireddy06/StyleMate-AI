@@ -1,0 +1,6 @@
+{
+  "name": "StyleMate AI",
+  "description": "Your Personal AI Fashion Stylist, Everywhere You Shop — discover clothing, analyze personal color palettes, generate outfits, organize your digital wardrobe, and shop across supported stores.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,196 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Personal style profile, measurements, preferences, color palette, and privacy consent for a single user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 320 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "onboardingCompleted": { "type": "boolean" },
+        "genderPreference": { "type": "string", "maxLength": 60 },
+        "preferredStyles": { "type": "array", "description": "Up to 15 preferred fashion styles" },
+        "preferredColors": { "type": "array", "description": "Up to 15 preferred colors" },
+        "clothingCategories": { "type": "array", "description": "Up to 15 preferred clothing categories" },
+        "clothingSizes": { "type": "object" },
+        "measurements": { "type": "object" },
+        "budgetMin": { "type": "number" },
+        "budgetMax": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "preferredBrands": { "type": "array" },
+        "preferredFits": { "type": "array" },
+        "comfortPreferences": { "type": "array" },
+        "dislikedStyles": { "type": "array" },
+        "shoppingPreferences": { "type": "array" },
+        "colorProfile": { "type": "object" },
+        "photoAnalysis": { "type": "object" },
+        "photoConsent": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "onboardingCompleted", "createdAt", "updatedAt"]
+    },
+    "WardrobeItem": {
+      "title": "WardrobeItem",
+      "description": "A clothing, footwear, or accessory item in the user's personal digital wardrobe.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Top", "Bottom", "Dress / Ethnic", "Outerwear", "Footwear", "Accessory"] },
+        "clothingType": { "type": "string", "maxLength": 80 },
+        "colors": { "type": "array" },
+        "style": { "type": "string", "maxLength": 60 },
+        "brand": { "type": "string", "maxLength": 80 },
+        "size": { "type": "string", "maxLength": 40 },
+        "purchasePrice": { "type": "number" },
+        "purchaseSource": { "type": "string", "maxLength": 100 },
+        "imageUrl": { "type": "string", "maxLength": 350000 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "name", "category", "colors", "style", "createdAt", "updatedAt"]
+    },
+    "SavedOutfit": {
+      "title": "SavedOutfit",
+      "description": "A complete outfit combination saved by the user from AI Outfit Generator, Wardrobe Styling, Budget Planner, or Occasion Look.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "occasion": { "type": "string", "maxLength": 80 },
+        "style": { "type": "string", "maxLength": 80 },
+        "sourceFeature": { "type": "string", "maxLength": 80 },
+        "items": { "type": "array" },
+        "totalCost": { "type": "number" },
+        "compatibilityScore": { "type": "number" },
+        "explanation": { "type": "string", "maxLength": 2000 },
+        "rating": { "type": "string", "enum": ["like", "dislike", "neutral"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "title", "occasion", "items", "totalCost", "compatibilityScore", "createdAt", "updatedAt"]
+    },
+    "SavedProduct": {
+      "title": "SavedProduct",
+      "description": "A clothing or accessory product saved by the user for later shopping.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "brand": { "type": "string", "maxLength": 100 },
+        "storeName": { "type": "string", "maxLength": 100 },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 10 },
+        "productUrl": { "type": "string", "maxLength": 500 },
+        "imageUrl": { "type": "string", "maxLength": 350000 },
+        "category": { "type": "string", "maxLength": 80 },
+        "isDemoData": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "productId", "name", "storeName", "price", "createdAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Persistent AI fashion stylist conversation message.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "suggestedProducts": { "type": "array" },
+        "isDemoMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "role", "content", "createdAt"]
+    },
+    "TryOnResult": {
+      "title": "TryOnResult",
+      "description": "Consented virtual try-on preview result saved by the user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "garmentName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "garmentCategory": { "type": "string", "maxLength": 60 },
+        "resultImageUrl": { "type": "string", "minLength": 1, "maxLength": 350000 },
+        "isVisualApproximation": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "garmentName", "garmentCategory", "resultImageUrl", "isVisualApproximation", "createdAt"]
+    },
+    "ReviewSummary": {
+      "title": "ReviewSummary",
+      "description": "Saved customer review analysis summary.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "pros": { "type": "array" },
+        "cons": { "type": "array" },
+        "sizingWarning": { "type": "string", "maxLength": 500 },
+        "sentiment": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "productName", "summary", "createdAt"]
+    },
+    "FeedbackEntry": {
+      "title": "FeedbackEntry",
+      "description": "User feedback on styling recommendations to refine future scoring.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "sentiment": { "type": "string", "enum": ["like", "dislike"] },
+        "notes": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "targetType", "targetId", "sentiment", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user style profile, measurements, preferences, color profile, and consent."
+    },
+    "/users/{userId}/wardrobe/{itemId}": {
+      "schema": { "$ref": "#/entities/WardrobeItem" },
+      "description": "User's private digital wardrobe items."
+    },
+    "/users/{userId}/savedOutfits/{outfitId}": {
+      "schema": { "$ref": "#/entities/SavedOutfit" },
+      "description": "Outfits saved by the user."
+    },
+    "/users/{userId}/savedProducts/{productId}": {
+      "schema": { "$ref": "#/entities/SavedProduct" },
+      "description": "Products bookmarked by the user."
+    },
+    "/users/{userId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "User's AI fashion chatbot conversation history."
+    },
+    "/users/{userId}/tryOnResults/{resultId}": {
+      "schema": { "$ref": "#/entities/TryOnResult" },
+      "description": "Consented virtual try-on previews saved by the user."
+    },
+    "/users/{userId}/reviewSummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/ReviewSummary" },
+      "description": "Saved customer review analysis summaries."
+    },
+    "/users/{userId}/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackEntry" },
+      "description": "User recommendation feedback entries."
+    }
+  }
+}
